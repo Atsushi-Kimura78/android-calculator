@@ -49,7 +49,14 @@ object CalculatorEngine {
     /** Live preview while typing; null when there is nothing meaningful to show. */
     fun preview(state: CalculatorState): String? {
         if (state.error || state.justEvaluated || state.expression.isEmpty()) return null
-        if (state.expression.none { it in "+-*/" }) return null
+        // Only preview once a binary operator is present, so a lone "-5"
+        // or a scientific result like "1e+12" does not preview itself.
+        val expr = state.expression
+        val hasBinaryOp = expr.indices.any { i ->
+            i > 0 && expr[i] in "+-*/" &&
+                (expr[i - 1].isDigit() || expr[i - 1] == ')' || expr[i - 1] == '%')
+        }
+        if (!hasBinaryOp) return null
         val value = evaluate(state.expression) ?: return null
         return formatResult(value)
     }
@@ -73,8 +80,11 @@ object CalculatorEngine {
             return CalculatorState(expression = "0.")
         }
         val expr = state.expression
+        // A dot right after ')' or '%' (or inside a scientific result)
+        // would produce a meaningless "0." factor; ignore it.
+        if (expr.isNotEmpty() && expr.last() in ")%") return state
         val segment = expr.substring(currentSegmentStart(expr))
-        if ('.' in segment) return state
+        if ('.' in segment || 'e' in segment || 'E' in segment) return state
         val next = if (segment.isEmpty()) expr + "0." else expr + "."
         return state.copy(expression = next)
     }
@@ -111,7 +121,7 @@ object CalculatorEngine {
         val expr = state.expression
         if (expr.isEmpty()) return state.copy(expression = "-")
         if (expr.last() == '(') return state.copy(expression = expr + "-")
-        val start = currentSegmentStart(expr)
+        val start = negateTargetStart(expr)
         // A '-' right before the segment is unary when it sits at the start
         // or directly after an operator or '('.
         val hasUnaryMinus = start > 0 && expr[start - 1] == '-' &&
@@ -152,10 +162,45 @@ object CalculatorEngine {
         return CalculatorState(expression = formatResult(value), justEvaluated = true)
     }
 
+    /**
+     * Index where the value ± should negate starts: the current number
+     * segment normally, the matching '(' for a trailing parenthesised
+     * value, and the value before any trailing '%' signs.
+     */
+    private fun negateTargetStart(expr: String): Int {
+        val base = expr.trimEnd('%')
+        if (base.isNotEmpty() && base.last() == ')') {
+            var depth = 0
+            for (i in base.length - 1 downTo 0) {
+                when (base[i]) {
+                    ')' -> depth++
+                    '(' -> {
+                        depth--
+                        if (depth == 0) return i
+                    }
+                }
+            }
+            return expr.length
+        }
+        return currentSegmentStart(base)
+    }
+
     /** Index where the number segment currently being typed starts. */
     private fun currentSegmentStart(expr: String): Int {
         var i = expr.length
         while (i > 0 && (expr[i - 1].isDigit() || expr[i - 1] == '.')) i--
+        // Include a scientific-notation exponent ("1.5e+12", "1.5e-10")
+        // in the segment so ± and '.' treat the whole result as one number.
+        val exponentStart = when {
+            i >= 2 && (expr[i - 1] == '+' || expr[i - 1] == '-') &&
+                (expr[i - 2] == 'e' || expr[i - 2] == 'E') -> i - 2
+            i >= 1 && (expr[i - 1] == 'e' || expr[i - 1] == 'E') -> i - 1
+            else -> -1
+        }
+        if (exponentStart > 0 && (expr[exponentStart - 1].isDigit() || expr[exponentStart - 1] == '.')) {
+            i = exponentStart
+            while (i > 0 && (expr[i - 1].isDigit() || expr[i - 1] == '.')) i--
+        }
         return i
     }
 
@@ -217,6 +262,19 @@ object CalculatorEngine {
                         j++
                     }
                     if (dots > 1) throw ParseException()
+                    // Scientific notation ("1.5e+12"), as produced by
+                    // formatResult, so a result can be reused in the
+                    // next calculation instead of failing to parse.
+                    if (j < expr.length && (expr[j] == 'e' || expr[j] == 'E')) {
+                        var k = j + 1
+                        if (k < expr.length && (expr[k] == '+' || expr[k] == '-')) k++
+                        if (k < expr.length && expr[k].isDigit()) {
+                            while (k < expr.length && expr[k].isDigit()) k++
+                            j = k
+                        } else {
+                            throw ParseException()
+                        }
+                    }
                     val text = expr.substring(i, j)
                     tokens += Token.Number(text.toDoubleOrNull() ?: throw ParseException())
                     i = j

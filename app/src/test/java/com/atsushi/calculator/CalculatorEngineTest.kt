@@ -185,4 +185,86 @@ class CalculatorEngineTest {
         val state = type(*digits("05").toTypedArray())
         assertEquals("5", state.expression)
     }
+
+    // ------------------------------------------------- scientific notation
+
+    @Test
+    fun `scientific notation evaluates`() {
+        assertEquals(1.0e12 + 1, CalculatorEngine.evaluate("1e+12+1")!!, 1e-3)
+        assertEquals(3.0e-10, CalculatorEngine.evaluate("1.5e-10*2")!!, 1e-18)
+        assertNull(CalculatorEngine.evaluate("1e+"))
+    }
+
+    @Test
+    fun `calculation continues from a scientific result`() {
+        val state = type(
+            *digits("9999999").toTypedArray(),
+            CalcAction.Op('*'),
+            *digits("9999999").toTypedArray(),
+            CalcAction.Equals,
+            CalcAction.Op('+'),
+            *digits("1").toTypedArray(),
+            CalcAction.Equals,
+        )
+        assertEquals(false, state.error)
+        assertEquals("9.999998e+13", state.expression)
+    }
+
+    @Test
+    fun `negate toggles a scientific result as a whole`() {
+        val negated = CalculatorEngine.reduce(
+            CalculatorState(expression = "1.5e+12", justEvaluated = true),
+            CalcAction.Negate,
+        )
+        assertEquals("-1.5e+12", negated.expression)
+
+        val restored = CalculatorEngine.reduce(negated, CalcAction.Negate)
+        assertEquals("1.5e+12", restored.expression)
+    }
+
+    // ------------------------------------------------------------ edge input
+
+    @Test
+    fun `negate applies to a parenthesised value`() {
+        val negated = type(
+            CalcAction.OpenParen,
+            *digits("2").toTypedArray(),
+            CalcAction.CloseParen,
+            CalcAction.Negate,
+        )
+        assertEquals("-(2)", negated.expression)
+        assertEquals("-2", CalculatorEngine.reduce(negated, CalcAction.Equals).expression)
+    }
+
+    @Test
+    fun `negate applies to a percent value`() {
+        val negated = type(
+            *digits("50").toTypedArray(),
+            CalcAction.Percent,
+            CalcAction.Negate,
+        )
+        assertEquals("-50%", negated.expression)
+        assertEquals("-0.5", CalculatorEngine.reduce(negated, CalcAction.Equals).expression)
+    }
+
+    @Test
+    fun `dot after closing paren is ignored`() {
+        val state = type(
+            CalcAction.OpenParen,
+            *digits("2").toTypedArray(),
+            CalcAction.CloseParen,
+            CalcAction.Dot,
+        )
+        assertEquals("(2)", state.expression)
+    }
+
+    @Test
+    fun `preview is null for a lone negative number`() {
+        val state = type(
+            *digits("5").toTypedArray(),
+            CalcAction.Negate,
+        )
+        assertEquals("-5", state.expression)
+        assertNull(CalculatorEngine.preview(state))
+    }
 }

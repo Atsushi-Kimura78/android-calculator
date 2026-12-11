@@ -19,7 +19,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -93,9 +94,23 @@ private val keyRows: List<List<CalcKey>> = listOf(
     ),
 )
 
+/** Keeps the in-progress expression across rotation and process death. */
+private val CalculatorStateSaver = listSaver<CalculatorState, Any>(
+    save = { listOf(it.expression, it.justEvaluated, it.error) },
+    restore = {
+        CalculatorState(
+            expression = it[0] as String,
+            justEvaluated = it[1] as Boolean,
+            error = it[2] as Boolean,
+        )
+    },
+)
+
 @Composable
 fun CalculatorScreen(modifier: Modifier = Modifier) {
-    var state by remember { mutableStateOf(CalculatorState()) }
+    var state by rememberSaveable(stateSaver = CalculatorStateSaver) {
+        mutableStateOf(CalculatorState())
+    }
     val preview = CalculatorEngine.preview(state)
 
     Column(
